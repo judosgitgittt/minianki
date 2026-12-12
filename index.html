@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MiniAnki">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<title>MiniAnki</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --text: #1d1d1f; --sub: #6e6e73; --line: #e3e1da;
+    --again: #d64545; --hard: #c98a14; --good: #2f8f5b; --accent: #3a5bd9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1c1c1e; --card: #2c2c2e; --text: #f2f2f7; --sub: #a1a1a6; --line: #3a3a3c; --accent: #7d97ff; }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif;
+    display: flex; flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    -webkit-user-select: none; user-select: none;
+  }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 18px; font-size: 14px; color: var(--sub);
+  }
+  header b { color: var(--text); }
+  main { flex: 1; display: flex; flex-direction: column; padding: 0 16px 16px; min-height: 0; }
+  .card {
+    flex: 1; background: var(--card); border-radius: 18px; border: 1px solid var(--line);
+    padding: 28px 22px; overflow-y: auto; cursor: pointer;
+    display: flex; flex-direction: column; gap: 22px;
+  }
+  .word { font-size: 34px; font-weight: 700; text-align: center; margin-top: 18vh; letter-spacing: -0.5px; }
+  .card.opened .word { margin-top: 4px; }
+  .ex { display: flex; flex-direction: column; gap: 14px; }
+  .ex-item .en { font-size: 19px; line-height: 1.5; }
+  .ex-item .en b { color: var(--accent); }
+  .ex-item .ko { font-size: 15px; color: var(--sub); margin-top: 4px; line-height: 1.45; }
+  .meaning { border-top: 1px solid var(--line); padding-top: 18px; font-size: 21px; line-height: 1.5; font-weight: 600; }
+  .meaning div + div { margin-top: 4px; }
+  .hint { text-align: center; color: var(--sub); font-size: 14px; margin-top: auto; }
+  .grades { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+  .grades button, .big {
+    border: none; border-radius: 14px; padding: 16px 0; font-size: 18px; font-weight: 700; color: #fff;
+    font-family: inherit; cursor: pointer;
+  }
+  .grades small { display: block; font-size: 12px; font-weight: 500; opacity: 0.85; margin-top: 2px; }
+  .again { background: var(--again); } .hard { background: var(--hard); } .good { background: var(--good); }
+  .big { background: var(--accent); width: 100%; margin-top: 12px; }
+  .center { flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; gap: 10px; }
+  .center h1 { font-size: 30px; margin: 0; }
+  .center p { margin: 0; color: var(--sub); font-size: 16px; line-height: 1.6; }
+  footer { display: flex; justify-content: center; gap: 18px; padding: 4px 0 14px; }
+  footer button { background: none; border: none; color: var(--sub); font-size: 13px; font-family: inherit; text-decoration: underline; cursor: pointer; }
+  .error { color: var(--again); }
+</style>
+</head>
+<body>
+<header><span id="status">불러오는 중…</span><span id="left"></span></header>
+<main id="main"></main>
+<footer>
+  <button id="exportBtn">백업 내보내기</button>
+  <button id="importBtn">백업 불러오기</button>
+  <input id="importFile" type="file" accept=".json,application/json" hidden>
+</footer>
+
+<script>
+// ===== 설정 =====
+const NEW_PER_DAY = 10;      // 하루에 새로 나오는 단어 수
+const GOOD_FACTOR = 2.5;     // 앎: 간격을 이만큼 곱함
+const HARD_FACTOR = 1.2;     // 애매: 간격을 이만큼 곱함
+const DAY_STARTS_AT = 4;     // 새벽 4시에 하루가 바뀜 (밤늦게 공부해도 같은 날로 셈)
+const REQUEUE_GAP = 3;       // 모름이면 몇 장 뒤에 다시 보여줄지
+const STORE_KEY = 'minianki-v1';
+
+// ===== 날짜 =====
+function today() {
+  const d = new Date(Date.now() - DAY_STARTS_AT * 3600 * 1000);
+  return fmt(d);
+}
+function fmt(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function addDays(dateStr, n) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return fmt(new Date(y, m - 1, d + n));
+}
+
+// ===== 저장 =====
+function emptyState() { return { version: 1, cards: {}, newLog: { date: '', count: 0 } }; }
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY));
+    if (s && s.cards) return s;
+  } catch (e) {}
+  return emptyState();
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+let state = load();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+// ===== words.txt 읽기 =====
+function parseWords(text) {
+  const words = [];
+  const seen = new Set();
+  let section = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('#')) { section = line.replace(/^#+\s*/, ''); continue; }
+    if (!line.startsWith('|')) continue;
+    const cells = line.replace(/\\\|/g, '\u0000').replace(/^\|/, '').replace(/\|$/, '')
+      .split('|').map(c => c.replace(/\u0000/g, '|').trim());
+    if (cells.length < 2) continue;
+    const [word, meaning, examples = ''] = cells;
+    if (!word || word === '단어' || /^:?-{2,}:?$/.test(word)) continue;
+    const key = word.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push({ key, word, meanings: meaning.split('|').map(s => s.trim()).filter(Boolean), examples: parseExamples(examples), section });
+  }
+  return words;
+}
+function parseExamples(cell) {
+  const out = [];
+  for (const part of cell.split(/<br\s*\/?>/i)) {
+    const t = part.trim();
+    if (!t) continue;
+    if (/^\(.*\)$/.test(t) && out.length && !out[out.length - 1].ko) out[out.length - 1].ko = t.slice(1, -1);
+    else out.push({ en: t, ko: '' });
+  }
+  return out;
+}
+
+// ===== 간격 계산 =====
+function nextInterval(card, grade) {
+  if (grade === 'again') return 0;
+  if (!card || card.relearn) return 1;
+  const iv = card.iv || 1;
+  const f = grade === 'good' ? GOOD_FACTOR : HARD_FACTOR;
+  return Math.max(iv + 1, Math.round(iv * f));
+}
+function label(days) { return days === 0 ? '오늘 다시' : days + '일 뒤'; }
+
+// ===== 화면 =====
+const $main = document.getElementById('main');
+const $status = document.getElementById('status');
+const $left = document.getElementById('left');
+let words = [], byKey = {}, queue = [], current = null, stage = 0, doneToday = 0;
+
+function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function highlight(sentence, word) {
+  const safe = esc(sentence);
+  const pattern = esc(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  try { return safe.replace(new RegExp('(' + pattern + ')', 'i'), '<b>$1</b>'); } catch (e) { return safe; }
+}
+function newLeftToday() {
+  const used = state.newLog.date === today() ? state.newLog.count : 0;
+  return Math.max(0, NEW_PER_DAY - used);
+}
+function buildQueue() {
+  const t = today();
+  const due = words.filter(w => state.cards[w.key] && state.cards[w.key].due <= t)
+    .sort((a, b) => state.cards[a.key].due.localeCompare(state.cards[b.key].due));
+  const fresh = words.filter(w => !state.cards[w.key]).slice(0, newLeftToday());
+  return { due, fresh, all: [...due, ...fresh] };
+}
+function updateHeader() {
+  const learned = words.filter(w => state.cards[w.key]).length;
+  $status.innerHTML = '배운 단어 <b>' + learned + '</b> / ' + words.length;
+  $left.innerHTML = queue.length ? '남은 카드 <b>' + queue.length + '</b>' : '';
+}
+
+function showHome() {
+  const q = buildQueue();
+  queue = q.all;
+  current = null;
+  updateHeader();
+  if (!queue.length) return showDone();
+  $main.innerHTML =
+    '<div class="center"><h1>오늘 복습할 카드 ' + queue.length + '장</h1>' +
+    '<p>복습 ' + q.due.length + '장 · 새 단어 ' + q.fresh.length + '장</p></div>' +
+    '<button class="big" id="startBtn">시작</button>';
+  document.getElementById('startBtn').onclick = next;
+}
+function showDone() {
+  const tomorrow = addDays(today(), 1);
+  const dueTomorrow = words.filter(w => state.cards[w.key] && state.cards[w.key].due <= tomorrow).length;
+  const freshLeft = words.filter(w => !state.cards[w.key]).length;
+  $left.innerHTML = '';
+  $main.innerHTML =
+    '<div class="center"><h1>오늘 끝!</h1>' +
+    '<p>' + (doneToday ? '방금 ' + doneToday + '장 봤어요.<br>' : '') +
+    '내일 복습 ' + dueTomorrow + '장' + (freshLeft ? ' · 아직 안 본 새 단어 ' + freshLeft + '개' : '') + '</p></div>';
+}
+function next() {
+  if (!queue.length) { updateHeader(); return showDone(); }
+  current = queue[0];
+  stage = 0;
+  render();
+}
+function render() {
+  updateHeader();
+  const w = current;
+  let html = '<div class="card' + (stage > 0 ? ' opened' : '') + '" id="card">';
+  html += '<div class="word">' + esc(w.word) + '</div>';
+  if (stage >= 1) {
+    html += '<div class="ex">';
+    for (const e of w.examples) {
+      html += '<div class="ex-item"><div class="en">' + highlight(e.en, w.word) + '</div>';
+      if (stage >= 2 && e.ko) html += '<div class="ko">' + esc(e.ko) + '</div>';
+      html += '</div>';
+    }
+    html += '</div>';
+  }
+  if (stage >= 2) {
+    const marks = '①②③④⑤⑥⑦⑧⑨';
+    html += '<div class="meaning">' + w.meanings.map((m, i) =>
+      '<div>' + (w.meanings.length > 1 ? marks[i] + ' ' : '') + esc(m) + '</div>').join('') + '</div>';
+  }
+  if (stage < 2) html += '<div class="hint">' + (stage === 0 ? '탭하면 예문' : '탭하면 뜻') + '</div>';
+  html += '</div>';
+  if (stage >= 2) {
+    const c = state.cards[w.key];
+    html += '<div class="grades">' +
+      '<button class="again" data-g="again">모름<small>' + label(nextInterval(c, 'again')) + '</small></button>' +
+      '<button class="hard" data-g="hard">애매<small>' + label(nextInterval(c, 'hard')) + '</small></button>' +
+      '<button class="good" data-g="good">앎<small>' + label(nextInterval(c, 'good')) + '</small></button></div>';
+  }
+  $main.innerHTML = html;
+  document.getElementById('card').onclick = () => {
+    if (stage < 2) { stage++; if (stage === 1 && !w.examples.length) stage = 2; render(); }
+  };
+  $main.querySelectorAll('.grades button').forEach(b => b.onclick = () => grade(b.dataset.g));
+}
+function grade(g) {
+  const w = current, t = today();
+  let c = state.cards[w.key];
+  if (!c) {
+    c = state.cards[w.key] = { iv: 0, due: t, reps: 0, lapses: 0, relearn: false };
+    if (state.newLog.date !== t) state.newLog = { date: t, count: 0 };
+    state.newLog.count++;
+  }
+  const iv = nextInterval(c, g);
+  c.reps++;
+  queue.shift();
+  if (g === 'again') {
+    if (c.reps > 1) c.lapses++;
+    c.iv = 1; c.relearn = true; c.due = t;
+    queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+  } else {
+    c.iv = iv; c.relearn = false; c.due = addDays(t, iv);
+  }
+  doneToday++;
+  save();
+  next();
+}
+
+// ===== 백업 =====
+document.getElementById('exportBtn').onclick = async () => {
+  const data = JSON.stringify({ app: 'MiniAnki', exportedAt: new Date().toISOString(), state }, null, 1);
+  const name = 'minianki-backup-' + today() + '.json';
+  const file = new File([data], name, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; }
+    catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+document.getElementById('importBtn').onclick = () => document.getElementById('importFile').click();
+document.getElementById('importFile').onchange = async (ev) => {
+  const f = ev.target.files[0];
+  ev.target.value = '';
+  if (!f) return;
+  try {
+    const parsed = JSON.parse(await f.text());
+    const s = parsed.state || parsed;
+    if (!s || typeof s.cards !== 'object') throw new Error('형식이 달라요');
+    const n = Object.keys(s.cards).length;
+    if (!confirm('백업에 단어 ' + n + '개의 기록이 있어요.\n지금 기록을 이 백업으로 바꿀까요?')) return;
+    state = { version: 1, cards: s.cards, newLog: s.newLog || { date: '', count: 0 } };
+    save();
+    doneToday = 0;
+    showHome();
+    alert('불러왔어요.');
+  } catch (e) {
+    alert('백업 파일을 읽지 못했어요: ' + e.message);
+  }
+};
+
+// ===== 시작 =====
+fetch('words.txt', { cache: 'no-cache' })
+  .then(r => { if (!r.ok) throw new Error(r.status); return r.text(); })
+  .then(text => {
+    words = parseWords(text);
+    byKey = Object.fromEntries(words.map(w => [w.key, w]));
+    showHome();
+  })
+  .catch(() => {
+    $status.textContent = '';
+    $main.innerHTML = '<div class="center"><p class="error">words.txt를 읽지 못했어요.<br>맥에서 볼 때는 로컬 서버로 열어야 해요.</p></div>';
+  });
+</script>
+</body>
+</html>
