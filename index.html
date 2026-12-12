@@ -227,7 +227,7 @@ function render() {
   }
   if (stage < 2) html += '<div class="hint">' + (stage === 0 ? '탭하면 예문' : '탭하면 뜻') + '</div>';
   html += '</div>';
-  if (stage >= 2) {
+  {
     const c = state.cards[w.key];
     html += '<div class="grades">' +
       '<button class="again" data-g="again">모름<small>' + label(nextInterval(c, 'again')) + '</small></button>' +
