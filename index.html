@@ -29,14 +29,21 @@
   }
   header {
     display: flex; justify-content: space-between; align-items: center;
-    padding: 12px 18px; font-size: 14px; color: var(--sub);
+    padding: 22px 16px 12px; font-size: 14px; color: var(--sub);
   }
   header b { color: var(--text); }
-  header .right { display: flex; align-items: center; gap: 8px; }
+  header .right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; }
   #undoBtn {
-    background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px;
-    color: var(--text); font-size: 13px; font-family: inherit; cursor: pointer;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 11px 18px; min-height: 46px;
+    color: var(--text); font-size: 17px; font-weight: 600; font-family: inherit; cursor: pointer;
   }
+  #undoBtn:disabled { opacity: 0.35; cursor: default; }
+  .notice {
+    margin: 0 16px 10px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.5;
+    background: #fff4d6; color: #6b4e00;
+  }
+  @media (prefers-color-scheme: dark) { .notice { background: #3a3220; color: #f3d98b; } }
   .practice-tag { color: var(--accent); font-weight: 700; }
   .big.secondary { background: none; color: var(--accent); border: 1px solid var(--accent); }
   main { flex: 1; display: flex; flex-direction: column; padding: 0 16px 16px; min-height: 0; }
@@ -71,7 +78,8 @@
 </style>
 </head>
 <body>
-<header><span id="status">불러오는 중…</span><span class="right"><span id="left"></span><button id="undoBtn" hidden>↶ 되돌리기</button></span></header>
+<header><button id="undoBtn" disabled>↶ 되돌리기</button><span class="right"><span id="status">불러오는 중…</span><span id="left"></span></span></header>
+<div class="notice" id="safariNotice" hidden>지금 Safari에서 열려 있어요. 아이폰은 Safari와 홈 화면 아이콘의 기록을 따로 저장해요. 기록이 이어지게 하려면 늘 <b>홈 화면 아이콘</b>으로 열어 주세요.</div>
 <main id="main"></main>
 <footer>
   <button id="exportBtn">백업 내보내기</button>
@@ -110,7 +118,14 @@ function load() {
   } catch (e) {}
   return emptyState();
 }
-function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
+  catch (e) {
+    const n = document.getElementById('safariNotice');
+    n.innerHTML = '기록을 저장하지 못했어요. Safari의 <b>개인정보 보호 브라우징</b>이나 <b>모든 쿠키 차단</b>이 켜져 있으면 저장이 안 돼요.';
+    n.hidden = false;
+  }
+}
 let state = load();
 // 되돌리기 기록: 오늘 채점한 것만 보관하고, 날짜가 바뀌면 비운다
 const UNDO_MAX = 500;
@@ -199,7 +214,7 @@ function updateHeader() {
   $status.innerHTML = '배운 단어 <b>' + learned + '</b> / ' + words.length;
   const tag = mode === 'practice' ? '<span class="practice-tag">연습 중</span> · ' : '';
   $left.innerHTML = queue.length ? tag + '남은 카드 <b>' + queue.length + '</b>' : (mode === 'practice' ? tag.replace(' · ', '') : '');
-  document.getElementById('undoBtn').hidden = undoSteps().length === 0;
+  document.getElementById('undoBtn').disabled = undoSteps().length === 0;
 }
 
 function showHome() {
@@ -344,6 +359,13 @@ function undo() {
   next();
 }
 document.getElementById('undoBtn').onclick = undo;
+
+// 아이폰·아이패드에서 홈 화면 앱이 아니라 Safari로 열었으면 안내를 띄운다
+(function () {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (ios && !standalone) document.getElementById('safariNotice').hidden = false;
+})();
 
 // ===== 백업 =====
 document.getElementById('exportBtn').onclick = async () => {
