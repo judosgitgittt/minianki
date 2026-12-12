@@ -32,6 +32,13 @@
     padding: 12px 18px; font-size: 14px; color: var(--sub);
   }
   header b { color: var(--text); }
+  header .right { display: flex; align-items: center; gap: 8px; }
+  #undoBtn {
+    background: none; border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px;
+    color: var(--text); font-size: 13px; font-family: inherit; cursor: pointer;
+  }
+  .practice-tag { color: var(--accent); font-weight: 700; }
+  .big.secondary { background: none; color: var(--accent); border: 1px solid var(--accent); }
   main { flex: 1; display: flex; flex-direction: column; padding: 0 16px 16px; min-height: 0; }
   .card {
     flex: 1; background: var(--card); border-radius: 18px; border: 1px solid var(--line);
@@ -64,7 +71,7 @@
 </style>
 </head>
 <body>
-<header><span id="status">불러오는 중…</span><span id="left"></span></header>
+<header><span id="status">불러오는 중…</span><span class="right"><span id="left"></span><button id="undoBtn" hidden>↶ 되돌리기</button></span></header>
 <main id="main"></main>
 <footer>
   <button id="exportBtn">백업 내보내기</button>
@@ -95,7 +102,7 @@ function addDays(dateStr, n) {
 }
 
 // ===== 저장 =====
-function emptyState() { return { version: 1, cards: {}, newLog: { date: '', count: 0 } }; }
+function emptyState() { return { version: 1, cards: {}, newLog: { date: '', count: 0 }, undo: { date: '', steps: [] } }; }
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
@@ -105,6 +112,12 @@ function load() {
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 let state = load();
+// 되돌리기 기록: 오늘 채점한 것만 보관하고, 날짜가 바뀌면 비운다
+const UNDO_MAX = 500;
+function undoSteps() {
+  if (!state.undo || state.undo.date !== today()) state.undo = { date: today(), steps: [] };
+  return state.undo.steps;
+}
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // ===== words.txt 읽기 =====
@@ -153,7 +166,7 @@ function label(days) { return days === 0 ? '오늘 다시' : days + '일 뒤'; }
 const $main = document.getElementById('main');
 const $status = document.getElementById('status');
 const $left = document.getElementById('left');
-let words = [], byKey = {}, queue = [], current = null, stage = 0, doneToday = 0;
+let words = [], byKey = {}, queue = [], current = null, stage = 0, doneToday = 0, mode = 'review';
 
 function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function highlight(sentence, word) {
@@ -172,13 +185,25 @@ function buildQueue() {
   const fresh = words.filter(w => !state.cards[w.key]).slice(0, newLeftToday());
   return { due, fresh, all: [...due, ...fresh] };
 }
+function seenToday() {
+  const t = today();
+  return words.filter(w => state.cards[w.key] && state.cards[w.key].last === t);
+}
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
 function updateHeader() {
   const learned = words.filter(w => state.cards[w.key]).length;
   $status.innerHTML = '배운 단어 <b>' + learned + '</b> / ' + words.length;
-  $left.innerHTML = queue.length ? '남은 카드 <b>' + queue.length + '</b>' : '';
+  const tag = mode === 'practice' ? '<span class="practice-tag">연습 중</span> · ' : '';
+  $left.innerHTML = queue.length ? tag + '남은 카드 <b>' + queue.length + '</b>' : (mode === 'practice' ? tag.replace(' · ', '') : '');
+  document.getElementById('undoBtn').hidden = undoSteps().length === 0;
 }
 
 function showHome() {
+  mode = 'review';
   const q = buildQueue();
   queue = q.all;
   current = null;
@@ -191,17 +216,32 @@ function showHome() {
   document.getElementById('startBtn').onclick = next;
 }
 function showDone() {
+  current = null;
+  updateHeader();
   const tomorrow = addDays(today(), 1);
   const dueTomorrow = words.filter(w => state.cards[w.key] && state.cards[w.key].due <= tomorrow).length;
   const freshLeft = words.filter(w => !state.cards[w.key]).length;
-  $left.innerHTML = '';
-  $main.innerHTML =
-    '<div class="center"><h1>오늘 끝!</h1>' +
-    '<p>' + (doneToday ? '방금 ' + doneToday + '장 봤어요.<br>' : '') +
+  const seen = seenToday().length;
+  const practice = mode === 'practice';
+  let html =
+    '<div class="center"><h1>' + (practice ? '연습 끝!' : '오늘 끝!') + '</h1>' +
+    '<p>' + (practice ? '오늘 본 단어 ' + seen + '개를 한 번 더 봤어요.<br>' : (doneToday ? '방금 ' + doneToday + '장 봤어요.<br>' : '')) +
     '내일 복습 ' + dueTomorrow + '장' + (freshLeft ? ' · 아직 안 본 새 단어 ' + freshLeft + '개' : '') + '</p></div>';
+  if (seen) {
+    html += '<button class="big" id="practiceBtn">' + (practice ? '한 번 더 연습' : '한 번 더 보기') + '</button>' +
+      '<p style="text-align:center;color:var(--sub);font-size:13px;margin:10px 0 0">연습은 기록에 남지 않아요. 모름만 내일 다시 나오게 해요.</p>';
+  }
+  $main.innerHTML = html;
+  if (seen) document.getElementById('practiceBtn').onclick = startPractice;
+}
+function startPractice() {
+  mode = 'practice';
+  queue = shuffle(seenToday());
+  doneToday = 0;
+  next();
 }
 function next() {
-  if (!queue.length) { updateHeader(); return showDone(); }
+  if (!queue.length) return showDone();
   current = queue[0];
   stage = 0;
   render();
@@ -227,13 +267,14 @@ function render() {
   }
   if (stage < 2) html += '<div class="hint">' + (stage === 0 ? '탭하면 예문' : '탭하면 뜻') + '</div>';
   html += '</div>';
-  {
-    const c = state.cards[w.key];
-    html += '<div class="grades">' +
-      '<button class="again" data-g="again">모름<small>' + label(nextInterval(c, 'again')) + '</small></button>' +
-      '<button class="hard" data-g="hard">애매<small>' + label(nextInterval(c, 'hard')) + '</small></button>' +
-      '<button class="good" data-g="good">앎<small>' + label(nextInterval(c, 'good')) + '</small></button></div>';
-  }
+  const c = state.cards[w.key];
+  const sub = mode === 'practice'
+    ? { again: '내일 다시', hard: '기록 그대로', good: '기록 그대로' }
+    : { again: label(nextInterval(c, 'again')), hard: label(nextInterval(c, 'hard')), good: label(nextInterval(c, 'good')) };
+  html += '<div class="grades">' +
+    '<button class="again" data-g="again">모름<small>' + sub.again + '</small></button>' +
+    '<button class="hard" data-g="hard">애매<small>' + sub.hard + '</small></button>' +
+    '<button class="good" data-g="good">앎<small>' + sub.good + '</small></button></div>';
   $main.innerHTML = html;
   document.getElementById('card').onclick = () => {
     if (stage < 2) { stage++; if (stage === 1 && !w.examples.length) stage = 2; render(); }
@@ -242,26 +283,67 @@ function render() {
 }
 function grade(g) {
   const w = current, t = today();
-  let c = state.cards[w.key];
-  if (!c) {
-    c = state.cards[w.key] = { iv: 0, due: t, reps: 0, lapses: 0, relearn: false };
-    if (state.newLog.date !== t) state.newLog = { date: t, count: 0 };
-    state.newLog.count++;
-  }
-  const iv = nextInterval(c, g);
-  c.reps++;
+  // 되돌리기용: 누르기 전 상태를 저장
+  const steps = undoSteps();
+  steps.push({
+    key: w.key,
+    prev: state.cards[w.key] ? Object.assign({}, state.cards[w.key]) : null,
+    newLog: Object.assign({}, state.newLog),
+    practice: mode === 'practice'
+  });
+  if (steps.length > UNDO_MAX) steps.shift();
+
   queue.shift();
-  if (g === 'again') {
-    if (c.reps > 1) c.lapses++;
-    c.iv = 1; c.relearn = true; c.due = t;
-    queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+  if (mode === 'practice') {
+    // 연습: 모름만 반영해서 내일 다시 나오게 하고, 앎·애매는 기록을 건드리지 않음
+    if (g === 'again') {
+      const c = state.cards[w.key];
+      const tomorrow = addDays(t, 1);
+      if (c.due > tomorrow) { c.due = tomorrow; c.iv = 1; c.lapses++; }
+      queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+    }
   } else {
-    c.iv = iv; c.relearn = false; c.due = addDays(t, iv);
+    let c = state.cards[w.key];
+    if (!c) {
+      c = state.cards[w.key] = { iv: 0, due: t, reps: 0, lapses: 0, relearn: false };
+      if (state.newLog.date !== t) state.newLog = { date: t, count: 0 };
+      state.newLog.count++;
+    }
+    const iv = nextInterval(c, g);
+    c.reps++;
+    c.last = t;
+    if (g === 'again') {
+      if (c.reps > 1) c.lapses++;
+      c.iv = 1; c.relearn = true; c.due = t;
+      queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+    } else {
+      c.iv = iv; c.relearn = false; c.due = addDays(t, iv);
+    }
   }
   doneToday++;
   save();
   next();
 }
+function undo() {
+  const step = undoSteps().pop();
+  if (!step) return;
+  if (step.prev) state.cards[step.key] = step.prev; else delete state.cards[step.key];
+  state.newLog = step.newLog;
+  save();
+  const w = byKey[step.key];
+  if (!w) return showHome();
+  if (step.practice) {
+    if (mode !== 'practice') { mode = 'practice'; queue = []; }
+  } else {
+    mode = 'review';
+    queue = buildQueue().all;
+  }
+  queue = queue.filter(x => x !== w);
+  queue.unshift(w);
+  doneToday = Math.max(0, doneToday - 1);
+  next();
+}
+document.getElementById('undoBtn').onclick = undo;
 
 // ===== 백업 =====
 document.getElementById('exportBtn').onclick = async () => {
@@ -289,7 +371,7 @@ document.getElementById('importFile').onchange = async (ev) => {
     if (!s || typeof s.cards !== 'object') throw new Error('형식이 달라요');
     const n = Object.keys(s.cards).length;
     if (!confirm('백업에 단어 ' + n + '개의 기록이 있어요.\n지금 기록을 이 백업으로 바꿀까요?')) return;
-    state = { version: 1, cards: s.cards, newLog: s.newLog || { date: '', count: 0 } };
+    state = { version: 1, cards: s.cards, newLog: s.newLog || { date: '', count: 0 }, undo: { date: '', steps: [] } };
     save();
     doneToday = 0;
     showHome();
