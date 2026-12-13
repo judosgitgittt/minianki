@@ -282,14 +282,15 @@ function render() {
   }
   if (stage < 2) html += '<div class="hint">' + (stage === 0 ? '탭하면 예문' : '탭하면 뜻') + '</div>';
   html += '</div>';
-  const c = state.cards[w.key];
+  // 복습 때는 버튼 아래에 날짜를 쓰지 않아요. 연습 모드만 안내 글씨를 보여줘요.
   const sub = mode === 'practice'
     ? { again: '내일 다시', hard: '기록 그대로', good: '기록 그대로' }
-    : { again: label(nextInterval(c, 'again')), hard: label(nextInterval(c, 'hard')), good: label(nextInterval(c, 'good')) };
+    : { again: '', hard: '', good: '' };
+  const small = s => s ? '<small>' + s + '</small>' : '';
   html += '<div class="grades">' +
-    '<button class="again" data-g="again">모름<small>' + sub.again + '</small></button>' +
-    '<button class="hard" data-g="hard">애매<small>' + sub.hard + '</small></button>' +
-    '<button class="good" data-g="good">앎<small>' + sub.good + '</small></button></div>';
+    '<button class="again" data-g="again">모름' + small(sub.again) + '</button>' +
+    '<button class="hard" data-g="hard">애매' + small(sub.hard) + '</button>' +
+    '<button class="good" data-g="good">앎' + small(sub.good) + '</button></div>';
   $main.innerHTML = html;
   document.getElementById('card').onclick = () => {
     if (stage < 2) { stage++; if (stage === 1 && !w.examples.length) stage = 2; render(); }
