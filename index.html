@@ -94,6 +94,7 @@ const GOOD_FACTOR = 2.5;     // 앎: 간격을 이만큼 곱함
 const HARD_FACTOR = 1.2;     // 애매: 간격을 이만큼 곱함
 const DAY_STARTS_AT = 4;     // 새벽 4시에 하루가 바뀜 (밤늦게 공부해도 같은 날로 셈)
 const REQUEUE_GAP = 3;       // 모름이면 몇 장 뒤에 다시 보여줄지
+const MAX_SHOWS = 3;         // 모름을 누른 카드는 하루에 최대 이만큼만 보여주고, 그다음은 내일로 넘김
 const STORE_KEY = 'minianki-v1';
 
 // ===== 날짜 =====
@@ -297,6 +298,12 @@ function render() {
   };
   $main.querySelectorAll('.grades button').forEach(b => b.onclick = () => grade(b.dataset.g));
 }
+// 오늘 이 카드에 모름을 몇 번 눌렀는지 세고, 아직 더 보여줘도 되면 true
+function countMiss(c, t) {
+  c.missCount = (c.missDate === t ? c.missCount || 0 : 0) + 1;
+  c.missDate = t;
+  return c.missCount < MAX_SHOWS;
+}
 function grade(g) {
   const w = current, t = today();
   // 되돌리기용: 누르기 전 상태를 저장
@@ -316,7 +323,7 @@ function grade(g) {
       const c = state.cards[w.key];
       const tomorrow = addDays(t, 1);
       if (c.due > tomorrow) { c.due = tomorrow; c.iv = 1; c.lapses++; }
-      queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+      if (countMiss(c, t)) queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
     }
   } else {
     let c = state.cards[w.key];
@@ -330,8 +337,13 @@ function grade(g) {
     c.last = t;
     if (g === 'again') {
       if (c.reps > 1) c.lapses++;
-      c.iv = 1; c.relearn = true; c.due = t;
-      queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+      c.iv = 1; c.relearn = true;
+      if (countMiss(c, t)) {
+        c.due = t;
+        queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+      } else {
+        c.due = addDays(t, 1);   // 오늘 3번 봤으면 그만 보고 내일 다시
+      }
     } else {
       c.iv = iv; c.relearn = false; c.due = addDays(t, iv);
     }
