@@ -66,6 +66,7 @@
     border: none; border-radius: 14px; padding: 16px 0; font-size: 18px; font-weight: 700; color: #fff;
     font-family: inherit; cursor: pointer;
   }
+  .grades button.picked { outline: 3px solid var(--text, #222); outline-offset: 2px; }
   .grades small { display: block; font-size: 12px; font-weight: 500; opacity: 0.85; margin-top: 2px; }
   .again { background: var(--again); } .hard { background: var(--hard); } .good { background: var(--good); }
   .big { background: var(--accent); width: 100%; margin-top: 12px; }
@@ -183,6 +184,7 @@ const $main = document.getElementById('main');
 const $status = document.getElementById('status');
 const $left = document.getElementById('left');
 let words = [], byKey = {}, queue = [], current = null, stage = 0, doneToday = 0, mode = 'review';
+let picked = null;   // 모름·애매를 처음 누른 버튼 (뜻을 다 볼 때까지 기억해 둠)
 
 function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function highlight(sentence, word) {
@@ -260,6 +262,7 @@ function next() {
   if (!queue.length) return showDone();
   current = queue[0];
   stage = 0;
+  picked = null;
   render();
 }
 function render() {
@@ -289,14 +292,26 @@ function render() {
     : { again: '', hard: '', good: '' };
   const small = s => s ? '<small>' + s + '</small>' : '';
   html += '<div class="grades">' +
-    '<button class="again" data-g="again">모름' + small(sub.again) + '</button>' +
-    '<button class="hard" data-g="hard">애매' + small(sub.hard) + '</button>' +
+    '<button class="again' + (picked === 'again' ? ' picked' : '') + '" data-g="again">모름' + small(sub.again) + '</button>' +
+    '<button class="hard' + (picked === 'hard' ? ' picked' : '') + '" data-g="hard">애매' + small(sub.hard) + '</button>' +
     '<button class="good" data-g="good">앎' + small(sub.good) + '</button></div>';
   $main.innerHTML = html;
   document.getElementById('card').onclick = () => {
-    if (stage < 2) { stage++; if (stage === 1 && !w.examples.length) stage = 2; render(); }
+    if (stage < 2) reveal();
   };
-  $main.querySelectorAll('.grades button').forEach(b => b.onclick = () => grade(b.dataset.g));
+  $main.querySelectorAll('.grades button').forEach(b => b.onclick = () => press(b.dataset.g));
+}
+// 모름·애매는 뜻까지 다 열린 다음에 저장하고 넘어감. 기록은 처음 누른 버튼 기준.
+function press(g) {
+  if (picked) return stage < 2 ? reveal() : grade(picked);
+  if (g === 'good' || stage >= 2) return grade(g);
+  picked = g;
+  reveal();
+}
+function reveal() {
+  stage++;
+  if (stage === 1 && !current.examples.length) stage = 2;
+  render();
 }
 // 오늘 이 카드에 모름을 몇 번 눌렀는지 세고, 아직 더 보여줘도 되면 true
 function countMiss(c, t) {
