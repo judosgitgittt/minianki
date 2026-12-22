@@ -184,7 +184,7 @@ const $main = document.getElementById('main');
 const $status = document.getElementById('status');
 const $left = document.getElementById('left');
 let words = [], byKey = {}, queue = [], current = null, stage = 0, doneToday = 0, mode = 'review';
-let picked = null;   // 모름·애매를 처음 누른 버튼 (뜻을 다 볼 때까지 기억해 둠)
+let picked = null;   // 지금 카드에서 누른 모름·애매 버튼 (카드가 넘어갈 때까지 기억해 둠)
 
 function esc(s) { return s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
 function highlight(sentence, word) {
@@ -301,10 +301,13 @@ function render() {
   };
   $main.querySelectorAll('.grades button').forEach(b => b.onclick = () => press(b.dataset.g));
 }
-// 모름·애매는 뜻까지 다 열린 다음에 저장하고 넘어감. 기록은 처음 누른 버튼 기준.
+// 모름: 예문 → 뜻 → 저장. 한 번 모름을 누르면 그 카드는 모름으로 저장됨.
+// 애매: 예문까지만 보여주고 저장. 예문을 본 뒤 모름이나 앎으로 바꿀 수 있음.
+// 앎: 바로 저장.
 function press(g) {
-  if (picked) return stage < 2 ? reveal() : grade(picked);
-  if (g === 'good' || stage >= 2) return grade(g);
+  if (picked === 'again') g = 'again';
+  const lastStage = g === 'again' ? 2 : g === 'hard' && current.examples.length ? 1 : 0;
+  if (stage >= lastStage) return grade(g);
   picked = g;
   reveal();
 }
