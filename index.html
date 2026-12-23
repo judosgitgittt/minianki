@@ -94,7 +94,7 @@ const NEW_PER_DAY = 7;       // 하루에 새로 나오는 단어 수
 const GOOD_FACTOR = 2.5;     // 앎: 간격을 이만큼 곱함
 const HARD_FACTOR = 1.2;     // 애매: 간격을 이만큼 곱함
 const DAY_STARTS_AT = 4;     // 새벽 4시에 하루가 바뀜 (밤늦게 공부해도 같은 날로 셈)
-const REQUEUE_GAP = 3;       // 모름이면 몇 장 뒤에 다시 보여줄지
+const REQUEUE_GAP = 3;       // 모름이면 적어도 이만큼 다른 카드를 본 뒤, 남은 카드 중 무작위 자리에 다시 나옴
 const MAX_SHOWS = 3;         // 모름을 누른 카드는 하루에 최대 이만큼만 보여주고, 그다음은 내일로 넘김
 const STORE_KEY = 'minianki-v1';
 
@@ -198,10 +198,9 @@ function newLeftToday() {
 }
 function buildQueue() {
   const t = today();
-  const due = words.filter(w => state.cards[w.key] && state.cards[w.key].due <= t)
-    .sort((a, b) => state.cards[a.key].due.localeCompare(state.cards[b.key].due));
+  const due = words.filter(w => state.cards[w.key] && state.cards[w.key].due <= t);
   const fresh = words.filter(w => !state.cards[w.key]).slice(0, newLeftToday());
-  return { due, fresh, all: [...due, ...fresh] };
+  return { due, fresh, all: shuffle([...due, ...fresh]) };   // 복습과 새 단어를 섞음
 }
 function seenToday() {
   const t = today();
@@ -211,6 +210,10 @@ function shuffle(arr) {
   const a = arr.slice();
   for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
   return a;
+}
+function requeue(w) {
+  const min = Math.min(REQUEUE_GAP, queue.length);
+  queue.splice(min + Math.floor(Math.random() * (queue.length - min + 1)), 0, w);
 }
 function updateHeader() {
   const learned = words.filter(w => state.cards[w.key]).length;
@@ -341,7 +344,7 @@ function grade(g) {
       const c = state.cards[w.key];
       const tomorrow = addDays(t, 1);
       if (c.due > tomorrow) { c.due = tomorrow; c.iv = 1; c.lapses++; }
-      if (countMiss(c, t)) queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+      if (countMiss(c, t)) requeue(w);
     }
   } else {
     let c = state.cards[w.key];
@@ -358,7 +361,7 @@ function grade(g) {
       c.iv = 1; c.relearn = true;
       if (countMiss(c, t)) {
         c.due = t;
-        queue.splice(Math.min(REQUEUE_GAP, queue.length), 0, w);
+        requeue(w);
       } else {
         c.due = addDays(t, 1);   // 오늘 3번 봤으면 그만 보고 내일 다시
       }
@@ -380,7 +383,7 @@ function undo() {
   if (!w) return showHome();
   if (step.practice) {
     if (mode !== 'practice') { mode = 'practice'; queue = []; }
-  } else {
+  } else if (mode !== 'review') {
     mode = 'review';
     queue = buildQueue().all;
   }
